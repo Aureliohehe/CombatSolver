@@ -422,7 +422,8 @@ internal static partial class SolverController
         CombatState state,
         bool includeTurnSetup,
         SolverTheftPolicy? theftPolicy,
-        SearchInteractionState? interaction = null)
+        SearchInteractionState? interaction = null,
+        IReadOnlyDictionary<RelicCounterId, int>? relicCountersAtRoot = null)
     {
         int maxDegreeOfParallelism = UnattendedTestRunner.SearchMaxDegreeOfParallelismOverride
             ?? settings.SearchMaxDegreeOfParallelism;
@@ -464,7 +465,13 @@ internal static partial class SolverController
             // 这里记的是玩家填的原始值；「不考虑局外收益」的折算交给快照上的 Effective* 一处做，
             // 免得两边各判一次而走岔。问题包里两样都在，方便看出当时是填了额度还是开了开关。
             GrowthBudgets = settings.GrowthBudgets,
-            RelicTargets = RelicCounterCatalog.Capture(state, settings.RelicStrategyEnabled, settings.RelicCounterRules),
+            RelicTargets = settings.RelicStrategyEnabled
+                ? RelicCounterCatalog.ResolveTargets(
+                    relicCountersAtRoot ?? RelicCounterCatalog.CaptureCounters(state,
+                        beforeHandDraw: includeTurnSetup
+                            && LocalContext.GetMe(state)?.PlayerCombatState?.Phase == PlayerTurnPhase.Start),
+                    settings.RelicCounterRules)
+                : Array.Empty<RelicCounterTarget>(),
             StopAtAcceptableBattleHpLoss = settings.StopAtAcceptableBattleHpLoss,
             BrightestFlameMaxHpLossLimit = settings.BrightestFlameMaxHpLossLimit,
             GrowthOpportunityTargets = GrowthOpportunityPolicy.Capture(state),

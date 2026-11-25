@@ -63,10 +63,8 @@ internal static class RelicCounterCatalog
         _ => "尚未适配计数语义。",
     };
 
-    public static IReadOnlyList<RelicCounterTarget> Capture(ICombatState combat, bool enabled, IEnumerable<RelicCounterRule> rules)
+    public static IReadOnlyDictionary<RelicCounterId, int> CaptureCounters(ICombatState combat, bool beforeHandDraw)
     {
-        if (!enabled) return Array.Empty<RelicCounterTarget>();
-
         Dictionary<RelicCounterId, int> ownedCounters = [];
         foreach (RelicModel relic in combat.Players.SelectMany(player => player.Relics))
         {
@@ -75,9 +73,19 @@ internal static class RelicCounterCatalog
             if (Identify(relic) is not { } id || ownedCounters.ContainsKey(id))
                 continue;
             int period = PeriodOf(id);
-            ownedCounters[id] = ReadLiveCounter(relic, period);
+            int currentValue = ReadLiveCounter(relic, period);
+            // At SetupPlayerTurn entry the flowers have already ticked in BeforeSideTurnStart.
+            // Compare all turn counters after this turn's draw hooks have also ticked.
+            if (beforeHandDraw && id is (RelicCounterId.Pendulum or RelicCounterId.PollinousCore))
+                currentValue = (currentValue + 1) % period;
+            ownedCounters[id] = currentValue;
         }
+        return ownedCounters;
+    }
 
+    public static IReadOnlyList<RelicCounterTarget> ResolveTargets(
+        IReadOnlyDictionary<RelicCounterId, int> ownedCounters, IEnumerable<RelicCounterRule> rules)
+    {
         if (ownedCounters.Count == 0)
             return Array.Empty<RelicCounterTarget>();
 

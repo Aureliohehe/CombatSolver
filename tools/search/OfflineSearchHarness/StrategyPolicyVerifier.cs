@@ -938,7 +938,7 @@ internal static class StrategyPolicyVerifier
                 $"C1b/PenNib-Aligned: expected non-empty UI summary containing '9', got '{uiSummary ?? "<null>"}'.");
         });
 
-        // C2: TurnTick relic (HappyFlower starting at 1, target 2..2)
+        // C2: HappyFlower (1) and Pendulum (2) cannot both finish at 2.
         //     Greedy Turn-1 0-HP kill (counter=1) vs safe-block Turn-1->Turn-2 stall (counter=2, 0 HP lost).
         RunCheck(outcomes, SuiteCName, "C2/HappyFlower-StallTurn2", () =>
         {
@@ -951,7 +951,7 @@ internal static class StrategyPolicyVerifier
                     Seed = "STRATC2",
                     ClearStarterDeck = true,
                     ClearStarterRelics = true,
-                    Relics = ["HAPPY_FLOWER"],
+                    Relics = ["HAPPY_FLOWER", "PENDULUM"],
                     PlayerMaxHp = 80,
                     PlayerHp = 70,
                     PotionSlotCount = 2,
@@ -966,18 +966,37 @@ internal static class StrategyPolicyVerifier
 
             Player player = LocalContext.GetMe(combat)!;
             HappyFlower flower = player.Relics.OfType<HappyFlower>().Single();
-            flower.TurnsSeen = 1;
+            Pendulum pendulum = player.Relics.OfType<Pendulum>().Single();
 
-            RelicCounterRule[] rules = [new RelicCounterRule(RelicCounterId.HappyFlower, Enabled: true, Minimum: 2, Maximum: 2, HpAllowance: 8, Priority: 1)];
+            RelicCounterRule[] rules =
+            [
+                new(RelicCounterId.HappyFlower, Enabled: true, Minimum: 2, Maximum: 2, HpAllowance: 8, Priority: 2),
+                new(RelicCounterId.Pendulum, Enabled: true, Minimum: 2, Maximum: 2, HpAllowance: 12, Priority: 1),
+            ];
+            flower.TurnsSeen = 2;
+            pendulum.TurnsSeen = 2;
+            var beforeDraw = RelicCounterCatalog.CaptureCounters(combat, beforeHandDraw: true);
+            Check(beforeDraw[RelicCounterId.HappyFlower] == 2 && beforeDraw[RelicCounterId.Pendulum] == 0
+                && pendulum.TurnsSeen == 2,
+                "C2: pre-draw capture must project Pendulum's wrap without changing its live counter.");
+            Check(RelicCounterCatalog.ResolveTargets(beforeDraw, rules).Select(target => target.Id)
+                    .SequenceEqual([RelicCounterId.HappyFlower]),
+                "C2: equal pre-draw values become offset after Pendulum ticks.");
+            RelicCounterRule[] compatibleRules = [rules[0], rules[1] with { Minimum = 0, Maximum = 0 }];
+            Check(RelicCounterCatalog.ResolveTargets(beforeDraw, compatibleRules).Count == 2,
+                "C2: keep both same-period targets when their configured values match the offset.");
+
+            flower.TurnsSeen = 1;
             SolverResult aligned = SolveWithPolicy(combat, relicStrategyEnabled: true, relicCounterRules: rules, stopAtZeroLoss: true);
             AssertVictory(aligned, "C2/HappyFlower-StallTurn2");
             ulong expectedBit = 1UL << (int)RelicCounterId.HappyFlower;
             Check(aligned.CombatEndedTurn == 2
                 && aligned.Snapshot.CumulativePlayerHpLost == 0
-                && (aligned.Snapshot.RelicCounters.SatisfiedMask & expectedBit) != 0
+                && aligned.Snapshot.RelicCounters.TargetMask == expectedBit
+                && aligned.Snapshot.RelicCounters.SatisfiedMask == expectedBit
                 && aligned.Snapshot.RelicCounters.Value(RelicCounterId.HappyFlower) == 2
                 && aligned.Snapshot.RelicCounters.HpCredit == 8,
-                $"C2/HappyFlower-StallTurn2: expected Turn-2 0-HP aligned kill (val=2, HpCredit=8), got turn={aligned.CombatEndedTurn}, hpLost={aligned.Snapshot.CumulativePlayerHpLost}, mask=0x{aligned.Snapshot.RelicCounters.SatisfiedMask:X}, val={aligned.Snapshot.RelicCounters.Value(RelicCounterId.HappyFlower)}, hpCredit={aligned.Snapshot.RelicCounters.HpCredit}, actions=[{FormatActions(aligned)}].");
+                $"C2/HappyFlower-StallTurn2: expected Turn-2 0-HP aligned kill (val=2, HpCredit=8), got turn={aligned.CombatEndedTurn}, hpLost={aligned.Snapshot.CumulativePlayerHpLost}, targets=0x{aligned.Snapshot.RelicCounters.TargetMask:X}, mask=0x{aligned.Snapshot.RelicCounters.SatisfiedMask:X}, val={aligned.Snapshot.RelicCounters.Value(RelicCounterId.HappyFlower)}, hpCredit={aligned.Snapshot.RelicCounters.HpCredit}, actions=[{FormatActions(aligned)}].");
 
             string? uiSummary = SolverStrategyOutcomeText.Format(
                 aligned.Snapshot.RelicCounters, aligned.Snapshot.GrowthRewards, victory: true);

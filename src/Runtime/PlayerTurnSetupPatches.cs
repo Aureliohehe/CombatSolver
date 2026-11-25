@@ -117,6 +117,7 @@ internal static class PlayerTurnSetupCoordinator
         SolverSettingsSnapshot Settings,
         BattleDamageSnapshot BattleDamage,
         SearchPolicySnapshot SearchPolicy,
+        IReadOnlyDictionary<RelicCounterId, int> RelicCountersAtRoot,
         CombatRootSnapshot RootSnapshot,
         SolvedRouteCache RouteCache);
 
@@ -611,18 +612,21 @@ internal static class PlayerTurnSetupCoordinator
             SolverDisplayNames displayNames = SolverDisplayNames.Capture(combat);
             BattleDamageSnapshot battleDamage = BattleDamageTracker.Observe(combat);
             SearchInteractionState interaction = new();
+            var relicCountersAtRoot = RelicCounterCatalog.CaptureCounters(combat, beforeHandDraw: true);
             SearchPolicySnapshot searchPolicy = SolverController.CaptureSearchPolicy(
                 settings,
                 combat,
                 includeTurnSetup: true,
                 theftPolicy: SolverController.ResolveTheftPolicy(combat),
-                interaction: interaction);
+                interaction: interaction,
+                relicCountersAtRoot: relicCountersAtRoot);
             CombatRootSnapshot rootSnapshot = CombatRootSnapshot.Capture(combat, settings.PredictPotionReward);
             initialSearch = new InitialSearchContext(
                 displayNames,
                 settings,
                 battleDamage,
                 searchPolicy,
+                relicCountersAtRoot,
                 rootSnapshot,
                 SolvedRouteCache.Capture(combat, rootSnapshot, searchPolicy, battleDamage));
         }
@@ -932,12 +936,15 @@ internal static class PlayerTurnSetupCoordinator
         InitialSearchContext original = active.InitialSearch
             ?? throw new InvalidOperationException("回合开始选项重算缺少选择前搜索根。");
         SolverSettingsSnapshot settings = SolverSettings.Capture();
-        InitialSearchContext refreshed = new(
-            SolverDisplayNames.Capture(active.Combat), settings,
-            BattleDamageTracker.Observe(active.Combat),
-            SolverController.CaptureSearchPolicy(settings, active.Combat, includeTurnSetup: true,
-                theftPolicy: SolverController.ResolveTheftPolicy(active.Combat), interaction: active.Interaction),
-            original.RootSnapshot, original.RouteCache);
+        InitialSearchContext refreshed = original with
+        {
+            DisplayNames = SolverDisplayNames.Capture(active.Combat),
+            Settings = settings,
+            BattleDamage = BattleDamageTracker.Observe(active.Combat),
+            SearchPolicy = SolverController.CaptureSearchPolicy(settings, active.Combat, includeTurnSetup: true,
+                theftPolicy: SolverController.ResolveTheftPolicy(active.Combat), interaction: active.Interaction,
+                relicCountersAtRoot: original.RelicCountersAtRoot),
+        };
         await SearchPendingChoiceAsync(active, host, phaseTask, refreshed, manual: true);
     }
 
